@@ -1,4 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  formatMatrixInboundEventDeliveryTarget,
+  matrixInboundEventDelivery,
+} from "./inbound-event-delivery.js";
 import {
   getMatrixActionMocks,
   matrixActionResults,
@@ -640,5 +644,30 @@ describe("Matrix action composition", () => {
     expect(mocks.applyMatrixProfileUpdate).toHaveBeenCalledWith(
       expect.objectContaining({ account: "ops", displayName: "Ops Bot" }),
     );
+  });
+
+  it("notifies ambient delivery correlation when send action delivers to a matching room", async () => {
+    const sessionKey = `agent:main:matrix:channel:${roomId}`;
+    const delivered = vi.fn();
+    const end = matrixInboundEventDelivery.begin(
+      sessionKey,
+      {
+        outboundTo: formatMatrixInboundEventDeliveryTarget(roomId, "$thread"),
+        outboundAccountId: "ops",
+        markInboundEventDelivered: delivered,
+      },
+      { inboundEventKind: "room_event" },
+    );
+    try {
+      await runMatrixAction(
+        "send",
+        { to: "#general:example", message: "hello", threadId: "$thread" },
+        enabledCfg,
+        { accountId: "ops", sessionKey, inboundEventKind: "room_event" },
+      );
+    } finally {
+      end();
+    }
+    expect(delivered).toHaveBeenCalledTimes(1);
   });
 });

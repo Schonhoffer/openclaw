@@ -74,6 +74,7 @@ export async function resolveMatrixInboundContext(config: {
     shouldRequireMention,
     commandAuthorized,
     isControlCommand,
+    inboundEventKind,
     locationPayload,
     media,
     preflightAudioTranscript,
@@ -178,7 +179,7 @@ export async function resolveMatrixInboundContext(config: {
       sessionKey: _route.sessionKey,
       nativeChannelId: roomId,
       messageId,
-      inboundEventKind: "user_request",
+      inboundEventKind,
     },
     {
       kind: isDirectMessage ? "direct" : "channel",
@@ -246,6 +247,7 @@ export async function resolveMatrixInboundContext(config: {
       nativeChannelId: roomId,
     },
     message: {
+      inboundEventKind,
       body,
       rawBody,
       commandBody: commandBodyText,
@@ -299,6 +301,7 @@ export async function resolveMatrixInboundContext(config: {
     ackReaction &&
     core.channel.reactions.shouldAckReaction({
       scope: ackScope,
+      inboundEventKind,
       isDirect: isDirectMessage,
       isGroup: isRoom,
       isMentionableGroup: isRoom,

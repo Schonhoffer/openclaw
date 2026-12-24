@@ -8,6 +8,7 @@ import {
   createReplyPrefixOptions,
   createTypingCallbacks,
   logTypingFailure,
+  resolveChannelMessageSourceReplyDeliveryMode,
 } from "openclaw/plugin-sdk/channel-outbound";
 import { extractErrorCode } from "openclaw/plugin-sdk/error-runtime";
 import { KeyedAsyncQueue } from "openclaw/plugin-sdk/keyed-async-queue";
@@ -16,7 +17,12 @@ import { getGlobalHookRunner } from "openclaw/plugin-sdk/plugin-runtime";
 import { resolveInboundLastRouteSessionKey } from "openclaw/plugin-sdk/routing";
 import { resolvePinnedMainDmOwnerFromAllowlist } from "openclaw/plugin-sdk/security-runtime";
 import { asOptionalRecord } from "openclaw/plugin-sdk/string-coerce-runtime";
+import {
+  formatMatrixInboundEventDeliveryTarget,
+  matrixInboundEventDelivery,
+} from "../../inbound-event-delivery.js";
 import { prepareMatrixReplyPayload } from "../../outbound.js";
+import type { MatrixStreamingMode } from "../../types.js";
 import { isPollEventType } from "../poll-types.js";
 import type { LocationMessageEventContent } from "../sdk.js";
 import { RelationType } from "../send/types.js";
@@ -105,6 +111,7 @@ export function createMatrixRoomMessageHandler(params: MatrixMonitorHandlerParam
   ) => {
     const eventId = typeof event.event_id === "string" ? event.event_id.trim() : "";
     let draftControllerRef: Awaited<ReturnType<typeof createMatrixDraftController>> | undefined;
+    let endDeliveryCorrelation = () => {};
     try {
       const eventType = event.type;
       if (eventType === EventType.RoomMessageEncrypted) {
@@ -310,14 +317,31 @@ export function createMatrixRoomMessageHandler(params: MatrixMonitorHandlerParam
         onStartError: (err) => onTypingError("start", err),
         onStopError: (err) => onTypingError("stop", err),
       });
+      const isRoomEvent = ctxPayload.InboundEventKind === "room_event";
+      const sourceReplyDeliveryMode = resolveChannelMessageSourceReplyDeliveryMode({
+        cfg,
+        ctx: ctxPayload,
+      });
+      const sourceRepliesAreToolOnly = sourceReplyDeliveryMode === "message_tool_only";
       const hookRunner = getGlobalHookRunner();
       const allowProviderPreview = !(
         (hookRunner?.hasHooks("reply_payload_sending") ?? false) ||
         (hookRunner?.hasHooks("message_sending") ?? false)
       );
+      const effectiveStreaming: MatrixStreamingMode =
+        !allowProviderPreview ||
+        isRoomEvent ||
+        (sourceRepliesAreToolOnly && streaming !== "progress")
+          ? "off"
+          : streaming;
+      const effectivePreviewToolProgressEnabled =
+        allowProviderPreview &&
+        !isRoomEvent &&
+        !sourceRepliesAreToolOnly &&
+        previewToolProgressEnabled;
       const draftController = await createMatrixDraftController({
-        streaming: allowProviderPreview ? streaming : "off",
-        previewToolProgressEnabled: allowProviderPreview && previewToolProgressEnabled,
+        streaming: effectiveStreaming,
+        previewToolProgressEnabled: effectivePreviewToolProgressEnabled,
         replyToMode,
         messageId,
         threadTarget,
@@ -335,7 +359,7 @@ export function createMatrixRoomMessageHandler(params: MatrixMonitorHandlerParam
         prefixOptions,
         humanDelay: resolveHumanDelayConfig(cfg, _route.agentId),
         typingCallbacks,
-        streaming,
+        streaming: effectiveStreaming,
         draftStream,
         draftController,
         client,
@@ -361,6 +385,31 @@ export function createMatrixRoomMessageHandler(params: MatrixMonitorHandlerParam
         route: _route,
         sessionKey: _route.sessionKey,
       });
+      const historyThreadId = threadRootId ? thread.threadId : undefined;
+      const consumeRoomHistory = () => {
+        if (isRoom && triggerSnapshot) {
+          roomHistoryTracker.consumeHistory(
+            _route.agentId,
+            roomId,
+            triggerSnapshot,
+            messageId,
+            historyThreadId,
+          );
+        }
+      };
+      const beginDeliveryCorrelation = () =>
+        isRoomEvent && isRoom && triggerSnapshot
+          ? matrixInboundEventDelivery.begin(
+              ctxPayload.SessionKey ?? _route.sessionKey,
+              {
+                outboundTo: formatMatrixInboundEventDeliveryTarget(roomId, historyThreadId),
+                outboundAccountId: _route.accountId,
+                markInboundEventDelivered: consumeRoomHistory,
+              },
+              { inboundEventKind: ctxPayload.InboundEventKind },
+            )
+          : () => {};
+      endDeliveryCorrelation = beginDeliveryCorrelation();
       const turnResultPromise = core.channel.inbound.run({
         channel: "matrix",
         accountId: _route.accountId,
@@ -446,7 +495,13 @@ export function createMatrixRoomMessageHandler(params: MatrixMonitorHandlerParam
             },
             replyOptions: {
               skillFilter: roomConfig?.skills,
-              disableBlockStreaming: !blockStreamingEnabled,
+              sourceReplyDeliveryMode,
+              suppressTyping: isRoomEvent ? true : undefined,
+              queuedDeliveryCorrelations:
+                isRoomEvent && isRoom && triggerSnapshot
+                  ? [{ begin: beginDeliveryCorrelation }]
+                  : undefined,
+              disableBlockStreaming: sourceRepliesAreToolOnly || !blockStreamingEnabled,
               onPartialReply: draftStream
                 ? (payload) => draftController.onPartialReply(payload.text ?? "")
                 : undefined,
@@ -475,6 +530,12 @@ export function createMatrixRoomMessageHandler(params: MatrixMonitorHandlerParam
       } catch (err) {
         if (extractErrorCode(err) !== SESSION_RESTART_RECOVERY_TOMBSTONE_ERROR_CODE) {
           throw err;
+        }
+        if (isRoomEvent) {
+          logVerboseMessage(
+            `matrix: suppress restart-recovery tombstone notice for ambient room event room=${roomId} id=${eventId || "unknown"}`,
+          );
+          return;
         }
         try {
           const { sendMessageMatrix } = await loadMatrixSendModule();
@@ -514,14 +575,8 @@ export function createMatrixRoomMessageHandler(params: MatrixMonitorHandlerParam
         );
         return;
       }
-      if (isRoom && triggerSnapshot) {
-        roomHistoryTracker.consumeHistory(
-          _route.agentId,
-          roomId,
-          triggerSnapshot,
-          messageId,
-          threadRootId ? thread.threadId : undefined,
-        );
+      if (!isRoomEvent) {
+        consumeRoomHistory();
       }
       if (!hasFinalInboundReplyDispatch(dispatchResult)) {
         return;
@@ -538,6 +593,7 @@ export function createMatrixRoomMessageHandler(params: MatrixMonitorHandlerParam
       runtime.error?.(`matrix handler failed: ${String(err)}`);
       throw err;
     } finally {
+      endDeliveryCorrelation();
       const draftStream = draftControllerRef?.draftStream;
       if (draftStream) {
         await draftStream.stop().catch(() => undefined);

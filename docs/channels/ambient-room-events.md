@@ -10,7 +10,7 @@ sidebarTitle: "Ambient room events"
 
 Ambient room events let the agent read unmentioned group or channel chatter as quiet context. The agent can update memory and session state, but the room stays silent unless the agent calls the `message` tool.
 
-Supported today: Discord guild channels, Slack channels and private channels, Slack multi-person DMs, and Telegram groups or supergroups. Other group channels keep their existing group behavior unless their channel page says they support ambient room events.
+Supported today: Discord guild channels, Matrix rooms, Slack channels and private channels, Slack multi-person DMs, and Telegram groups or supergroups. Other group channels keep their existing group behavior unless their channel page says they support ambient room events.
 
 ## Recommended setup
 
@@ -97,6 +97,33 @@ Use per-channel Discord config when only one channel should be ambient. Under `g
               requireMention: false,
             },
           },
+        },
+      },
+    },
+  },
+}
+```
+
+## Matrix example
+
+Use Matrix room IDs (such as `!roomid:example.org`) or room aliases under `channels.matrix.groups`, and set `requireMention: false` (or `autoReply: true`) on each ambient room.
+
+```json5
+{
+  messages: {
+    groupChat: {
+      unmentionedInbound: "room_event",
+      visibleReplies: "message_tool",
+      historyLimit: 50,
+    },
+  },
+  channels: {
+    matrix: {
+      groupPolicy: "allowlist",
+      groups: {
+        "!roomid:example.org": {
+          requireMention: false,
+          users: ["@you:example.org"],
         },
       },
     },
@@ -216,6 +243,7 @@ If Slack ambient rooms do not trigger, verify the channel key is the Slack chann
 
 - [Groups](/channels/groups)
 - [Discord](/channels/discord)
+- [Matrix](/channels/matrix)
 - [Slack](/channels/slack)
 - [Telegram](/channels/telegram)
 - [Channel troubleshooting](/channels/troubleshooting)

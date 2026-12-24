@@ -9,6 +9,11 @@ const mocks = vi.hoisted(() => ({
 // mock-isolation: Verify outbound translation without opening a Matrix SDK client or network connection.
 vi.mock("./matrix/send.js", () => mocks);
 
+import {
+  formatMatrixInboundEventDeliveryTarget,
+  matrixInboundEventDelivery,
+  withMatrixInboundEventDeliveryMetadata,
+} from "./inbound-event-delivery.js";
 import { matrixOutbound } from "./outbound.js";
 
 const to = "room:!room:example";
@@ -345,5 +350,82 @@ describe("matrixOutbound cfg threading", () => {
       },
       2,
     );
+  });
+
+  it("notifies ambient delivery correlation for sendPayload text, media, and sendPoll", async () => {
+    const sessionKey = "agent:main:matrix:channel:!room:example";
+    const textDelivered = vi.fn();
+    const endText = matrixInboundEventDelivery.begin(
+      sessionKey,
+      {
+        outboundTo: formatMatrixInboundEventDeliveryTarget("!room:example", "$thread"),
+        outboundAccountId: "default",
+        markInboundEventDelivered: textDelivered,
+      },
+      { inboundEventKind: "room_event" },
+    );
+    try {
+      await sendPayload(
+        withMatrixInboundEventDeliveryMetadata(
+          { text: "hello ambient" },
+          { sessionKey, inboundEventKind: "room_event" },
+        ),
+        {
+          ...context,
+          to: "#general:example",
+          threadId: "$thread",
+        },
+      );
+    } finally {
+      endText();
+    }
+    expect(textDelivered).toHaveBeenCalledTimes(1);
+
+    const mediaDelivered = vi.fn();
+    const endMedia = matrixInboundEventDelivery.begin(
+      sessionKey,
+      {
+        outboundTo: formatMatrixInboundEventDeliveryTarget("!room:example"),
+        outboundAccountId: "default",
+        markInboundEventDelivered: mediaDelivered,
+      },
+      { inboundEventKind: "room_event" },
+    );
+    try {
+      await sendPayload(
+        withMatrixInboundEventDeliveryMetadata(
+          { text: "caption", mediaUrls: ["file:///tmp/photo.png"] },
+          { sessionKey, inboundEventKind: "room_event" },
+        ),
+        context,
+      );
+    } finally {
+      endMedia();
+    }
+    expect(mediaDelivered).toHaveBeenCalledTimes(1);
+
+    const pollDelivered = vi.fn();
+    const endPoll = matrixInboundEventDelivery.begin(
+      sessionKey,
+      {
+        outboundTo: formatMatrixInboundEventDeliveryTarget("!room:example", "$thread"),
+        outboundAccountId: "default",
+        markInboundEventDelivered: pollDelivered,
+      },
+      { inboundEventKind: "room_event" },
+    );
+    try {
+      await matrixOutbound.sendPoll!({
+        ...context,
+        to: "#general:example",
+        threadId: "$thread",
+        sessionKey,
+        inboundEventKind: "room_event",
+        poll: { question: "Lunch?", options: ["Tacos", "Ramen"] },
+      });
+    } finally {
+      endPoll();
+    }
+    expect(pollDelivered).toHaveBeenCalledTimes(1);
   });
 });

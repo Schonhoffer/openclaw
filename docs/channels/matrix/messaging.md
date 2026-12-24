@@ -119,3 +119,7 @@ Set the provider under `tools.media.audio`; see [Media tools overview](/tools/me
 | `reactionNotifications` | per-account -> channel -> default `"own"`                                           |
 
 `reactionNotifications: "own"` tells the agent when someone reacts to one of its messages. Removed reactions are not reported.
+
+## Ambient room events
+
+Matrix rooms support [ambient room events](/channels/ambient-room-events) when mention gating is off for the room (`groups.<room>.requireMention: false` or `autoReply: true`). When `messages.groupChat.visibleReplies` is `"message_tool"`, `"partial"` and `"quiet"` streaming previews are disabled while `"progress"` stays available for mentioned turns.

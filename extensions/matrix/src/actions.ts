@@ -8,6 +8,7 @@ import type {
 import { extractToolSend } from "openclaw/plugin-sdk/tool-send";
 import { Type } from "typebox";
 import { requiresExplicitMatrixDefaultAccount } from "./account-selection.js";
+import { withMatrixInboundEventDeliveryMetadata } from "./inbound-event-delivery.js";
 import {
   resolveDefaultMatrixAccountId,
   resolveMatrixAccount,
@@ -211,7 +212,10 @@ export const matrixMessageActions: ChannelMessageActionAdapter = {
     return account.enabled &&
       account.configured &&
       createActionGate(account.config.actions)("messages")
-      ? payload
+      ? withMatrixInboundEventDeliveryMetadata(payload, {
+          sessionKey: ctx.sessionKey,
+          inboundEventKind: ctx.inboundEventKind,
+        })
       : null;
   },
   handleAction: async (ctx) => {

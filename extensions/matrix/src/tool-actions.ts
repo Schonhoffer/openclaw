@@ -14,6 +14,10 @@ import {
   normalizeLowercaseStringOrEmpty,
   normalizeOptionalLowercaseString,
 } from "openclaw/plugin-sdk/string-coerce-runtime";
+import {
+  formatMatrixInboundEventDeliveryTarget,
+  matrixInboundEventDelivery,
+} from "./inbound-event-delivery.js";
 import { resolveMatrixAccountConfig } from "./matrix/accounts.js";
 import {
   deleteMatrixMessage,
@@ -198,7 +202,7 @@ export async function handleMatrixAction(
         : typeof params.audioAsVoice === "boolean"
           ? params.audioAsVoice
           : undefined;
-    const { clientOpts } = prepareAction("messages");
+    const { accountId, clientOpts } = prepareAction("messages");
     const result = await sendMessageMatrix(to, content, {
       mediaUrl,
       ...(ctx.mediaAccess ? { mediaAccess: ctx.mediaAccess } : {}),
@@ -207,6 +211,12 @@ export async function handleMatrixAction(
       threadId,
       audioAsVoice,
       ...clientOpts,
+    });
+    matrixInboundEventDelivery.notify({
+      sessionKey: ctx.sessionKey ?? undefined,
+      inboundEventKind: ctx.inboundEventKind,
+      to: formatMatrixInboundEventDeliveryTarget(result.roomId || to, threadId),
+      accountId: accountId ?? ctx.accountId,
     });
     return jsonResult({ ok: true, result });
   }

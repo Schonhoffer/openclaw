@@ -20,6 +20,11 @@ import {
 } from "openclaw/plugin-sdk/reply-payload";
 import type { ReplyPayload } from "openclaw/plugin-sdk/reply-runtime";
 import { asOptionalRecord } from "openclaw/plugin-sdk/string-coerce-runtime";
+import {
+  formatMatrixInboundEventDeliveryTarget,
+  matrixInboundEventDelivery,
+  notifyMatrixInboundEventOutboundPayloadSuccess,
+} from "./inbound-event-delivery.js";
 import { sendMessageMatrix, sendPollMatrix } from "./matrix/send.js";
 import type { MatrixExtraContentFields } from "./matrix/send/types.js";
 import { matrixPresentationCapabilities } from "./presentation-capabilities.js";
@@ -223,6 +228,12 @@ export const matrixOutbound: ChannelOutboundAdapter = {
         },
       });
       const lastResult = sentResults.at(-1)!;
+      notifyMatrixInboundEventOutboundPayloadSuccess({
+        payload,
+        to: lastResult.roomId || to,
+        threadId: resolvedThreadId,
+        accountId,
+      });
       const receipt = createMessageReceiptFromOutboundResults({ results: sentResults });
       receipt.parts = receipt.parts.map((part, index) => ({ ...part, index }));
       return attachChannelToResult(
@@ -236,6 +247,12 @@ export const matrixOutbound: ChannelOutboundAdapter = {
       );
     }
     const result = await sendPart(payloadText, 0);
+    notifyMatrixInboundEventOutboundPayloadSuccess({
+      payload,
+      to: result.roomId || to,
+      threadId: resolvedThreadId,
+      accountId,
+    });
     return attachChannelToResult("matrix", toMatrixOutboundResult(result));
   },
   sendText: (ctx) => sendMatrixOutbound(ctx),
@@ -246,12 +263,18 @@ export const matrixOutbound: ChannelOutboundAdapter = {
       mediaReadFile: ctx.mediaReadFile,
       mediaAccess: ctx.mediaAccess,
     }),
-  sendPoll: async ({ cfg, to, poll, threadId, accountId }) => {
+  sendPoll: async ({ cfg, to, poll, threadId, accountId, sessionKey, inboundEventKind }) => {
     const resolvedThreadId = threadId !== undefined && threadId !== null ? threadId : undefined;
     const result = await sendPollMatrix(to, poll, {
       cfg,
       threadId: resolvedThreadId,
       accountId: accountId ?? undefined,
+    });
+    matrixInboundEventDelivery.notify({
+      sessionKey,
+      inboundEventKind,
+      to: formatMatrixInboundEventDeliveryTarget(result.roomId || to, resolvedThreadId),
+      accountId,
     });
     return {
       channel: "matrix",

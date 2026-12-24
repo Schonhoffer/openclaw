@@ -1,5 +1,11 @@
-import { logInboundDrop, resolveInboundMentionDecision } from "openclaw/plugin-sdk/channel-inbound";
+import {
+  classifyChannelInboundEvent,
+  logInboundDrop,
+  resolveInboundMentionDecision,
+  resolveUnmentionedGroupInboundPolicy,
+} from "openclaw/plugin-sdk/channel-inbound";
 import { resolveBotThreadMentionPolicy } from "openclaw/plugin-sdk/channel-mention-gating";
+import { isAbortRequestText } from "openclaw/plugin-sdk/command-primitives-runtime";
 import { formatErrorMessage } from "openclaw/plugin-sdk/error-runtime";
 import { mimeTypeFromFilePath } from "openclaw/plugin-sdk/media-mime";
 import { formatAudioTranscriptForAgent } from "openclaw/plugin-sdk/media-understanding-runtime";
@@ -324,6 +330,7 @@ export async function resolveMatrixIngressContent(config: {
   });
   const { effectiveWasMentioned, shouldBypassMention } = mentionDecision;
   const canDetectMention = agentMentionRegexes.length > 0 || hasExplicitMention;
+  const isControlCommand = allowTextCommands && hasControlCommandInMessage;
   if (mentionDecision.shouldSkip) {
     const pendingHistoryBody = preflightAudioTranscript
       ? formatAudioTranscriptForAgent(preflightAudioTranscript)
@@ -350,6 +357,16 @@ export async function resolveMatrixIngressContent(config: {
     logger.info("skipping room message", { roomId, eventId: messageId, reason: "no-mention" });
     return undefined;
   }
+  const inboundEventKind = classifyChannelInboundEvent({
+    conversation: { kind: isDirectMessage ? "direct" : "channel" },
+    unmentionedGroupPolicy: resolveUnmentionedGroupInboundPolicy({
+      cfg,
+      agentId: _route.agentId,
+    }),
+    wasMentioned: effectiveWasMentioned,
+    hasControlCommand: hasControlCommandInMessage,
+    hasAbortRequest: isAbortRequestText(commandCheckText),
+  });
   if (preflightAudioTranscript) {
     await matrixPreflightAudio.send({
       transcript: preflightAudioTranscript,
@@ -472,7 +489,8 @@ export async function resolveMatrixIngressContent(config: {
     shouldBypassMention,
     canDetectMention,
     commandAuthorized,
-    isControlCommand: allowTextCommands && hasControlCommandInMessage,
+    isControlCommand,
+    inboundEventKind,
     inboundHistory,
     senderName,
     bodyText,

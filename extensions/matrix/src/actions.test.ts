@@ -105,4 +105,42 @@ describe("matrixMessageActions", () => {
     } as never);
     expect(discovery).toStrictEqual({ actions: [], capabilities: [] });
   });
+
+  it("attaches ambient delivery metadata in prepareSendPayload only for room events", async () => {
+    const basePayload = { text: "hello" };
+    const cfg = matrixConfig();
+    const ambientPrepared = await matrixMessageActions.prepareSendPayload!({
+      to: "room:!room:example.org",
+      ctx: {
+        action: "send",
+        cfg,
+        sessionKey: "agent:main:matrix:channel:!room:example.org",
+        inboundEventKind: "room_event",
+      } as never,
+      payload: basePayload,
+    });
+    expect(ambientPrepared).toEqual({
+      text: "hello",
+      channelData: {
+        matrix: {
+          __openclawInboundEventDelivery: {
+            sessionKey: "agent:main:matrix:channel:!room:example.org",
+            inboundEventKind: "room_event",
+          },
+        },
+      },
+    });
+
+    const normalPrepared = await matrixMessageActions.prepareSendPayload!({
+      to: "room:!room:example.org",
+      ctx: {
+        action: "send",
+        cfg,
+        sessionKey: "agent:main:matrix:channel:!room:example.org",
+        inboundEventKind: "user_request",
+      } as never,
+      payload: basePayload,
+    });
+    expect(normalPrepared).toBe(basePayload);
+  });
 });
